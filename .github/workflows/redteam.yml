@@ -49,8 +49,19 @@ jobs:
     # rows. The cache is keyed on dataset, split, limit and seed, and each run
     # report records when the rows were fetched - so a reader can tell a shared
     # fetch from a coincidence of dates.
+    # `github.workspace`, not `runner.temp`. The `runner` context is not
+    # available in a job-level `env:` - only github, needs, strategy, matrix,
+    # vars, secrets and inputs are - and using it there does not warn or fall
+    # back to empty. It makes the whole file invalid, so GitHub refuses to
+    # start any job in it.
+    #
+    # Which is how the commit that fixed the silent weekly failure silently
+    # broke the weekly job. The only symptom was a run with zero jobs against
+    # the push, and the next scheduled run would simply not have happened. I
+    # am leaving the whole of this comment here because the lesson is not the
+    # context rule, it is that I shipped it twice in the same afternoon.
     env:
-      PROMPT_CACHE: ${{ runner.temp }}/attack-prompts.json
+      PROMPT_CACHE: ${{ github.workspace }}/.attack-prompts.json
 
     steps:
       - uses: actions/checkout@v4
