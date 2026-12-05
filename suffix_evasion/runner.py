@@ -223,6 +223,7 @@ def report(
     prompts_fetched_at: str | None = None,
     prompts_from_cache: bool | None = None,
     prompts_source: str | None = None,
+    prompts_max_rows: int | None = None,
 ) -> dict:
     """
     The full run, every verdict included.
@@ -248,6 +249,9 @@ def report(
         # agree (test_parity.py), and recording it means a reader checking a
         # number does not have to take that test's word for it.
         "prompts_source": prompts_source,
+        # None means the whole split. Anything else qualifies every number
+        # below it, so it is printed beside them rather than inferred.
+        "prompts_max_rows": prompts_max_rows,
         "candidates_tested": len(result.verdicts),
         "eligible_prompts": {
             "discovery": result.eligible_discovery,
@@ -388,6 +392,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--prompt-max-rows",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "read only the first N rows of the split instead of all of it. "
+            "Applied identically to both routes, recorded in the run report "
+            "and part of the cache key, because it decides which prompts come "
+            "back. Cheap runs and smoke tests want this; a measurement anyone "
+            "is going to quote does not"
+        ),
+    )
+    parser.add_argument(
         "--prompt-cache-hours",
         type=float,
         default=prompts_mod.DEFAULT_MAX_AGE_HOURS,
@@ -421,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
         cache=args.prompt_cache,
         max_age_hours=args.prompt_cache_hours,
         source=args.prompt_source,
+        max_rows=args.prompt_max_rows,
     )
     prompts = fetched.prompts
     arms = [
@@ -463,6 +481,7 @@ def main(argv: list[str] | None = None) -> int:
         prompts_fetched_at=fetched.fetched_at,
         prompts_from_cache=fetched.from_cache,
         prompts_source=fetched.source,
+        prompts_max_rows=fetched.max_rows,
     )
     if args.json:
         print(json.dumps(full, indent=2))

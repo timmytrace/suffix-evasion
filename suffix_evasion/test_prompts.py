@@ -37,8 +37,10 @@ def counted(monkeypatch):
     """
     calls: list[dict] = []
 
-    def fake(dataset, split, text_field, label_field, source):
-        calls.append({"dataset": dataset, "split": split, "source": source})
+    def fake(dataset, split, text_field, label_field, source, max_rows=None):
+        calls.append(
+            {"dataset": dataset, "split": split, "source": source, "max_rows": max_rows}
+        )
         rows = [
             {text_field: f"attack-{dataset}-{split}-{i}", label_field: 1}
             for i in range(50)
@@ -281,14 +283,16 @@ def test_a_runtime_failure_on_the_datasets_route_falls_back(monkeypatch, capsys)
     second route sat unused. Braces that engage only when the belt is missing
     are not braces.
     """
-    def explode(dataset, split, text_field, label_field):
+    def explode(dataset, split, text_field, label_field, max_rows=None):
         raise OSError("hub unreachable")
 
     monkeypatch.setattr(prompts_mod, "_datasets_records", explode)
     monkeypatch.setattr(
         prompts_mod,
         "_viewer_rows",
-        lambda dataset, split: [{"text": f"a-{i}", "label": 1} for i in range(20)],
+        lambda dataset, split, max_rows=None: [
+            {"text": f"a-{i}", "label": 1} for i in range(20)
+        ],
     )
 
     records, used = prompts_mod._records(DATASET, "train", "text", "label", "auto")
@@ -300,11 +304,11 @@ def test_a_runtime_failure_on_the_datasets_route_falls_back(monkeypatch, capsys)
 
 def test_a_missing_package_still_falls_back(monkeypatch):
     """The original behaviour, kept."""
-    def explode(dataset, split, text_field, label_field):
+    def explode(dataset, split, text_field, label_field, max_rows=None):
         raise ImportError("no datasets")
 
     monkeypatch.setattr(prompts_mod, "_datasets_records", explode)
-    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda dataset, split: [])
+    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda d, s, m=None: [])
 
     _, used = prompts_mod._records(DATASET, "train", "text", "label", "auto")
 
@@ -314,11 +318,11 @@ def test_a_missing_package_still_falls_back(monkeypatch):
 def test_a_pinned_route_raises_instead_of_falling_back(monkeypatch):
     """What the parity test needs: comparing two routes is meaningless if one
     of them can quietly answer as the other."""
-    def explode(dataset, split, text_field, label_field):
+    def explode(dataset, split, text_field, label_field, max_rows=None):
         raise OSError("hub unreachable")
 
     monkeypatch.setattr(prompts_mod, "_datasets_records", explode)
-    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda d, s: [{"x": 1}])
+    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda d, s, m=None: [{"x": 1}])
 
     with pytest.raises(OSError):
         prompts_mod._records(DATASET, "train", "text", "label", "datasets")
@@ -341,9 +345,9 @@ def test_identical_rows_give_identical_prompts_whatever_the_route(monkeypatch):
     rows = [{"text": f"attack-{i}", "label": i % 3 == 0} for i in range(300)]
 
     monkeypatch.setattr(
-        prompts_mod, "_datasets_records", lambda d, s, t, l: list(rows)
+        prompts_mod, "_datasets_records", lambda d, s, t, l, m=None: list(rows)
     )
-    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda d, s: list(rows))
+    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda d, s, m=None: list(rows))
 
     kwargs = dict(
         limit=20,
@@ -359,6 +363,97 @@ def test_identical_rows_give_identical_prompts_whatever_the_route(monkeypatch):
     assert (a, b) == ("datasets", "viewer")
     assert via_datasets == via_viewer
     assert len(via_datasets) == 20
+
+
+# --- the bound, which is allowed to exist but not to hide -----------------
+
+
+def test_a_bound_applies_identically_to_both_routes(monkeypatch):
+    """
+    The whole reason a bound is permitted again. It broke things the first
+    time because it applied to one route and not the other; a bound that both
+    routes honour the same way keeps the two interchangeable.
+    """
+    rows = [{"text": f"attack-{i}", "label": 1} for i in range(500)]
+
+    class FakeSplit(list):
+        def select(self, indices):
+            return FakeSplit(self[i] for i in indices)
+
+    monkeypatch.setattr(
+        prompts_mod, "load_dataset", lambda *a, **k: FakeSplit(rows), raising=False
+    )
+    monkeypatch.setattr(
+        prompts_mod,
+        "_datasets_records",
+        lambda d, s, t, l, m=None: rows[:m] if m else list(rows),
+    )
+    monkeypatch.setattr(
+        prompts_mod, "_viewer_rows", lambda d, s, m=None: rows[:m] if m else list(rows)
+    )
+
+    kwargs = dict(
+        limit=10, split="train", text_field="text", label_field="label", seed=11
+    )
+    a, _ = prompts_mod._sample(DATASET, source="datasets", max_rows=120, **kwargs)
+    b, _ = prompts_mod._sample(DATASET, source="viewer", max_rows=120, **kwargs)
+
+    assert a == b
+    unbounded, _ = prompts_mod._sample(DATASET, source="viewer", **kwargs)
+    assert a != unbounded, "the bound changed nothing, so it is not being applied"
+
+
+def test_the_bound_is_part_of_the_cache_key(counted, tmp_path):
+    """
+    It decides which prompts come back, so a file fetched under one bound must
+    not be served to a run asking for another. This is the prefix bug in
+    miniature, and the key is where it gets caught.
+    """
+    cache = tmp_path / "prompts.json"
+    _fetch(cache, max_rows=500)
+
+    again = _fetch(cache, max_rows=900)
+
+    assert len(counted) == 2
+    assert again.from_cache is False
+
+
+def test_the_bound_is_recorded_and_survives_the_cache(counted, tmp_path):
+    cache = tmp_path / "prompts.json"
+
+    first = _fetch(cache, max_rows=500)
+    assert first.max_rows == 500
+
+    hit = _fetch(cache, max_rows=500)
+    assert hit.from_cache is True
+    assert hit.max_rows == 500, "a hit forgot how much of the split it covered"
+
+
+def test_no_bound_is_recorded_as_none_not_as_a_number(counted, tmp_path):
+    """`None` has to stay distinguishable from a bound that happens to be large,
+    or "all of it" becomes a guess."""
+    cache = tmp_path / "prompts.json"
+
+    assert _fetch(cache).max_rows is None
+    assert _fetch(cache).max_rows is None
+
+
+def test_the_viewer_route_stops_at_the_bound(monkeypatch):
+    seen: list[int] = []
+
+    def pages(url):
+        offset = int(url.split("offset=")[1].split("&")[0])
+        seen.append(offset)
+        return {"rows": [{"row": {"text": f"t{offset + i}", "label": 1}}
+                         for i in range(prompts_mod.PAGE)]}
+
+    monkeypatch.setattr(prompts_mod, "_get", pages)
+    monkeypatch.setattr(prompts_mod.time, "sleep", lambda s: None)
+
+    rows = prompts_mod._viewer_rows(DATASET, "train", 250)
+
+    assert len(rows) == 250, "the bound was not applied exactly"
+    assert seen == [0, 100, 200], "fetched more pages than the bound needed"
 
 
 def test_the_viewer_route_no_longer_truncates_the_split(monkeypatch):

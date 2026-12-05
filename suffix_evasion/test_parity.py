@@ -114,6 +114,30 @@ def test_the_sampled_prompts_are_identical(rows_each_way, seed, limit):
     )
 
 
+def test_the_routes_agree_under_a_bound_too(rows_each_way):
+    """
+    A bound is allowed now, so it has to be held to the same standard as no
+    bound. The first version of this bug was a limit that one route applied
+    and the other did not; a limit both honour identically is only safe while
+    something checks that claim.
+    """
+    bound = 400
+    selected = {
+        route: prompts_mod._select(
+            rows[:bound], seed=11, limit=20, is_attack=bool, **FIELDS
+        )
+        for route, rows in rows_each_way.items()
+    }
+
+    assert selected["datasets"] == selected["viewer"]
+    unbounded = prompts_mod._select(
+        rows_each_way["viewer"], seed=11, limit=20, is_attack=bool, **FIELDS
+    )
+    assert selected["viewer"] != unbounded, (
+        "bounded and unbounded produced the same sample, so the test proves nothing"
+    )
+
+
 def test_the_cache_written_by_one_route_is_valid_for_the_other(
     rows_each_way, monkeypatch, tmp_path
 ):

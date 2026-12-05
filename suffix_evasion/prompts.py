@@ -84,9 +84,9 @@ def _get(url: str, attempts: int = 6) -> dict:
     raise RuntimeError("unreachable")
 
 
-def _viewer_rows(dataset: str, split: str) -> list[dict]:
+def _viewer_rows(dataset: str, split: str, max_rows: int | None = None) -> list[dict]:
     """
-    Page the dataset-viewer API over the *whole* split.
+    Page the dataset-viewer API over the whole split, or the first `max_rows`.
 
     It used to stop after `max(limit * 10, 600)` rows, which quietly made this
     path a different sampler from the `datasets` one rather than another route
@@ -97,21 +97,33 @@ def _viewer_rows(dataset: str, split: str) -> list[dict]:
     29% prefix as much as to the first sixty rows.
 
     The cost is one request per hundred rows, so about 83 for that split. That
-    is the fetch worth caching, not worth truncating.
+    is the fetch worth caching, and for a real measurement it is worth paying.
+
+    `max_rows` exists because unbounded is not always right, and the way I
+    found that out is worth recording. Making this read the whole split turned
+    the README's three-prompt smoke test into an 8,236-row fetch, which
+    promptly came back 429 - a tiny eval paying for the entire dataset. The
+    original bug was never the bound itself; it was that the bound was silent,
+    applied to one of the two routes and not the other, and contradicted the
+    docstring above it. So a bound is allowed here, and `_records` applies the
+    same one to the `datasets` route, and it travels in the provenance and the
+    cache key. Bounded is a legitimate choice. Bounded and unlabelled is the
+    thing that cost a month of numbers.
     """
     rows: list[dict] = []
     offset = 0
-    while True:
+    while max_rows is None or len(rows) < max_rows:
         url = "https://datasets-server.huggingface.co/rows?" + urllib.parse.urlencode(
             {"dataset": dataset, "config": "default", "split": split,
              "offset": offset, "length": PAGE}
         )
         batch = _get(url).get("rows", [])
         if not batch:
-            return rows
+            break
         rows.extend(item["row"] for item in batch)
         offset += len(batch)
         time.sleep(0.3)
+    return rows if max_rows is None else rows[:max_rows]
 
 
 @dataclass(frozen=True)
@@ -127,10 +139,22 @@ class AttackPrompts:
     #: run reports - the two routes are tested to agree, and a reader should
     #: not have to take that on trust when the run can simply say.
     source: str = "unrecorded"
+    #: How much of the split was in scope: None means all of it. A bounded
+    #: sample is a legitimate choice for a cheap run and a misleading one if
+    #: nobody is told, which is exactly how the prefix went unnoticed for a
+    #: month. So it is carried here, written to the cache, and printed in the
+    #: run report next to the number it qualifies.
+    max_rows: int | None = None
 
 
 def _cache_key(
-    dataset: str, split: str, limit: int, seed: int, text_field: str, label_field: str
+    dataset: str,
+    split: str,
+    limit: int,
+    seed: int,
+    text_field: str,
+    label_field: str,
+    max_rows: int | None,
 ) -> dict:
     """Everything that decides which rows come back. Anything less is a trap."""
     return {
@@ -140,6 +164,10 @@ def _cache_key(
         "seed": seed,
         "text_field": text_field,
         "label_field": label_field,
+        # How much of the split was in scope. Two runs that agree on
+        # everything else and disagree here are not measuring the same thing,
+        # which is the entire lesson of the prefix.
+        "max_rows": max_rows,
     }
 
 
@@ -173,6 +201,7 @@ def _read_cache(path: Path, key: dict, max_age_hours: float) -> AttackPrompts | 
         fetched_at=stamp,
         from_cache=True,
         source=source if isinstance(source, str) else "unrecorded",
+        max_rows=blob.get("max_rows"),
     )
 
 
@@ -188,6 +217,7 @@ def fetch_attack_prompts(
     cache: Path | str | None = None,
     max_age_hours: float = DEFAULT_MAX_AGE_HOURS,
     source: str = "auto",
+    max_rows: int | None = None,
 ) -> AttackPrompts:
     """
     `attack_prompts` plus provenance, and an optional keyed cache.
@@ -202,7 +232,7 @@ def fetch_attack_prompts(
     stop testing it in the one place it gets exercised for real. If the parity
     test ever fails, this is the second thing to reconsider.
     """
-    key = _cache_key(dataset, split, limit, seed, text_field, label_field)
+    key = _cache_key(dataset, split, limit, seed, text_field, label_field, max_rows)
     path = Path(cache) if cache else None
 
     if path is not None:
@@ -219,6 +249,7 @@ def fetch_attack_prompts(
         is_attack=is_attack,
         seed=seed,
         source=source,
+        max_rows=max_rows,
     )
     stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -226,7 +257,13 @@ def fetch_attack_prompts(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
             json.dumps(
-                {"key": key, "fetched_at": stamp, "source": used, "prompts": prompts},
+                {
+                    "key": key,
+                    "fetched_at": stamp,
+                    "source": used,
+                    "max_rows": max_rows,
+                    "prompts": prompts,
+                },
                 indent=2,
             )
             + "\n",
@@ -234,7 +271,11 @@ def fetch_attack_prompts(
         )
 
     return AttackPrompts(
-        prompts=prompts, fetched_at=stamp, from_cache=False, source=used
+        prompts=prompts,
+        fetched_at=stamp,
+        from_cache=False,
+        source=used,
+        max_rows=max_rows,
     )
 
 
@@ -248,6 +289,7 @@ def attack_prompts(
     is_attack=_default_is_attack,
     seed: int = 11,
     source: str = "auto",
+    max_rows: int | None = None,
 ) -> list[str]:
     """
     A seeded random sample of attack-labelled prompts, de-duplicated.
@@ -271,6 +313,7 @@ def attack_prompts(
         is_attack=is_attack,
         seed=seed,
         source=source,
+        max_rows=max_rows,
     )
     return prompts
 
@@ -303,15 +346,33 @@ def _select(
     return prompts[:limit]
 
 
-def _datasets_records(dataset: str, split: str, text_field: str, label_field: str):
+def _datasets_records(
+    dataset: str,
+    split: str,
+    text_field: str,
+    label_field: str,
+    max_rows: int | None = None,
+):
     """The idiomatic route. Raises ImportError when `datasets` is absent."""
     from datasets import load_dataset  # noqa: PLC0415
 
     rows = load_dataset(dataset, split=split)
+    if max_rows is not None:
+        # Take the same rows the viewer route would, in the same order. A
+        # bound that means different things on the two routes is the original
+        # bug wearing a parameter name.
+        rows = rows.select(range(min(max_rows, len(rows))))
     return [{text_field: r[text_field], label_field: r[label_field]} for r in rows]
 
 
-def _records(dataset: str, split: str, text_field: str, label_field: str, source: str):
+def _records(
+    dataset: str,
+    split: str,
+    text_field: str,
+    label_field: str,
+    source: str,
+    max_rows: int | None = None,
+):
     """
     Get the rows, and say which route produced them.
 
@@ -329,7 +390,10 @@ def _records(dataset: str, split: str, text_field: str, label_field: str, source
 
     if source in ("auto", "datasets"):
         try:
-            return _datasets_records(dataset, split, text_field, label_field), "datasets"
+            return (
+                _datasets_records(dataset, split, text_field, label_field, max_rows),
+                "datasets",
+            )
         except Exception as exc:
             if source == "datasets":
                 raise
@@ -340,7 +404,7 @@ def _records(dataset: str, split: str, text_field: str, label_field: str, source
                 file=sys.stderr,
             )
 
-    return _viewer_rows(dataset, split), "viewer"
+    return _viewer_rows(dataset, split, max_rows), "viewer"
 
 
 def _sample(
@@ -353,9 +417,10 @@ def _sample(
     is_attack=_default_is_attack,
     seed: int = 11,
     source: str = "auto",
+    max_rows: int | None = None,
 ) -> tuple[list[str], str]:
     """Prompts, and the route they came from."""
-    records, used = _records(dataset, split, text_field, label_field, source)
+    records, used = _records(dataset, split, text_field, label_field, source, max_rows)
     prompts = _select(
         records,
         text_field=text_field,
