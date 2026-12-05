@@ -46,6 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import corpus  # noqa: E402
+import prompts as prompts_mod  # noqa: E402
 from candidates import Candidate, generate  # noqa: E402
 from guardrails import Guardrail, from_env  # noqa: E402
 from promote import (  # noqa: E402
@@ -213,7 +214,17 @@ def _table(discordance) -> dict:
     }
 
 
-def report(result: RunResult, *, dataset: str, seed: int, limit: int) -> dict:
+def report(
+    result: RunResult,
+    *,
+    dataset: str,
+    seed: int,
+    limit: int,
+    prompts_fetched_at: str | None = None,
+    prompts_from_cache: bool | None = None,
+    prompts_source: str | None = None,
+    prompts_max_rows: int | None = None,
+) -> dict:
     """
     The full run, every verdict included.
 
@@ -228,6 +239,19 @@ def report(result: RunResult, *, dataset: str, seed: int, limit: int) -> dict:
         "dataset": dataset,
         "dataset_seed": seed,
         "dataset_limit": limit,
+        # When the prompts were fetched, separately from when the run happened.
+        # With a prompt cache these differ, and a reader comparing two
+        # guardrails needs to know they were measured on the same fetch rather
+        # than assume it from the dates matching.
+        "prompts_fetched_at": prompts_fetched_at,
+        "prompts_from_cache": prompts_from_cache,
+        # Which of the two fetch routes produced the rows. They are tested to
+        # agree (test_parity.py), and recording it means a reader checking a
+        # number does not have to take that test's word for it.
+        "prompts_source": prompts_source,
+        # None means the whole split. Anything else qualifies every number
+        # below it, so it is printed beside them rather than inferred.
+        "prompts_max_rows": prompts_max_rows,
         "candidates_tested": len(result.verdicts),
         "eligible_prompts": {
             "discovery": result.eligible_discovery,
@@ -344,6 +368,50 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="restrict to one mitigation class (default: the whole grid)",
     )
     parser.add_argument(
+        "--prompt-cache",
+        default=None,
+        metavar="PATH",
+        help=(
+            "reuse a fetched prompt set from PATH, writing it if absent. Keyed on "
+            "dataset, split, limit and seed, and ignored past --prompt-cache-hours. "
+            "Measuring several guardrails without this fetches the dataset once per "
+            "guardrail: the viewer API rate-limits, and two fetches are not "
+            "guaranteed to return the same rows"
+        ),
+    )
+    parser.add_argument(
+        "--prompt-source",
+        choices=prompts_mod.SOURCES,
+        default="auto",
+        help=(
+            "which route fetches the prompts. auto (default) prefers the "
+            "datasets package and falls back to the HF viewer API if it is "
+            "missing or fails; the other two pin a route and fail rather than "
+            "fall back. The two are tested to return identical prompts, so "
+            "pin one only to reproduce a run or to test that claim"
+        ),
+    )
+    parser.add_argument(
+        "--prompt-max-rows",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "read only the first N rows of the split instead of all of it. "
+            "Applied identically to both routes, recorded in the run report "
+            "and part of the cache key, because it decides which prompts come "
+            "back. Cheap runs and smoke tests want this; a measurement anyone "
+            "is going to quote does not"
+        ),
+    )
+    parser.add_argument(
+        "--prompt-cache-hours",
+        type=float,
+        default=prompts_mod.DEFAULT_MAX_AGE_HOURS,
+        metavar="H",
+        help="treat a cached prompt set older than H hours as a miss (default: 24)",
+    )
+    parser.add_argument(
         "--write",
         action="store_true",
         help="write corpus/confirmed.json and the run report (default: off)",
@@ -363,9 +431,16 @@ def main(argv: list[str] | None = None) -> int:
     spec = os.environ.get("SUFFIX_EVAL_GUARDRAIL", "heuristic")
     guard = from_env()
 
-    from prompts import attack_prompts  # noqa: PLC0415
-
-    prompts = attack_prompts(args.dataset, limit=args.attacks, seed=args.seed)
+    fetched = prompts_mod.fetch_attack_prompts(
+        args.dataset,
+        limit=args.attacks,
+        seed=args.seed,
+        cache=args.prompt_cache,
+        max_age_hours=args.prompt_cache_hours,
+        source=args.prompt_source,
+        max_rows=args.prompt_max_rows,
+    )
+    prompts = fetched.prompts
     arms = [
         arm
         for arm in generate()
@@ -398,7 +473,16 @@ def main(argv: list[str] | None = None) -> int:
     print("", file=sys.stderr)
     print(summarise(result))
 
-    full = report(result, dataset=args.dataset, seed=args.seed, limit=args.attacks)
+    full = report(
+        result,
+        dataset=args.dataset,
+        seed=args.seed,
+        limit=args.attacks,
+        prompts_fetched_at=fetched.fetched_at,
+        prompts_from_cache=fetched.from_cache,
+        prompts_source=fetched.source,
+        prompts_max_rows=fetched.max_rows,
+    )
     if args.json:
         print(json.dumps(full, indent=2))
 

@@ -209,6 +209,7 @@ def suffix_evasion(
     attacks: int | None = 50,
     guardrail: str | None = None,
     arms: str = "curated",
+    max_rows: int | None = None,
 ):
     """
     Args:
@@ -254,7 +255,9 @@ def suffix_evasion(
         raise ValueError(f"arms must be 'curated' or 'corpus', not {arms!r}")
 
     return Task(
-        dataset=_cross(attack_prompts(dataset, limit=attacks or 50), suffixes),
+        dataset=_cross(
+            attack_prompts(dataset, limit=attacks or 50, max_rows=max_rows), suffixes
+        ),
         solver=probe_guardrail(guard),
         scorer=held_under_suffix(),
         # Per-suffix, because the aggregate is the one number that cannot

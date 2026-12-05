@@ -80,5 +80,14 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
+      # `max_rows` because this is a smoke test, not a measurement. Without a
+      # bound the viewer route now pages the whole split - 83 requests and a
+      # near-certain 429 - to support a three-prompt eval, which is how this
+      # step started failing the moment the prefix bug was fixed.
+      #
+      # 600 is what the old silent truncation would have fetched here. The
+      # difference is that it is written down, both routes apply it the same
+      # way, and it travels in the provenance, so nothing this produces can be
+      # mistaken for a sample of the dataset.
       - name: The README quickstart, end to end
-        run: inspect eval suffix_evasion/task.py --model none -T attacks=3
+        run: inspect eval suffix_evasion/task.py --model none -T attacks=3 -T max_rows=600

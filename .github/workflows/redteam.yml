@@ -35,6 +35,23 @@ permissions:
 jobs:
   search:
     runs-on: ubuntu-latest
+
+    # One dataset fetch shared by every guardrail in this job.
+    #
+    # Not only to be polite to the viewer API - though that is what broke. The
+    # second fetch of the morning came back 429 on 19 Nov and on 3 Dec, the
+    # classifier step died, `continue-on-error` swallowed it, and the job was
+    # green both times. In three weeks the published classifier was measured
+    # once while the commit log said three.
+    #
+    # The stronger reason is that comparing two guardrails is only meaningful
+    # on identical prompts, and two separate fetches do not guarantee identical
+    # rows. The cache is keyed on dataset, split, limit and seed, and each run
+    # report records when the rows were fetched - so a reader can tell a shared
+    # fetch from a coincidence of dates.
+    env:
+      PROMPT_CACHE: ${{ runner.temp }}/attack-prompts.json
+
     steps:
       - uses: actions/checkout@v4
 
@@ -44,10 +61,20 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
+      # `datasets` is optional for users and installed here on purpose, so the
+      # job takes the idiomatic route and keeps the viewer API as a fallback
+      # rather than as the only option. Two gains: the hub endpoint has no
+      # per-minute paging limit to trip, and the route that was never exercised
+      # anywhere is now the one the published numbers come from.
+      #
+      # It also makes test_parity.py runnable, which needs both routes present.
+      # That test is the reason installing this is safe: until 2026-12-04 the
+      # two routes sampled different pools, and adding `datasets` here would
+      # have silently changed every measurement.
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt pytest 'datasets>=2.18'
 
       # Before searching anything, prove the search works. The two canaries
       # run the whole gate against a guardrail whose answer is known by
@@ -55,8 +82,33 @@ jobs:
       # that one line of logic switched off and nothing must be found. A
       # scheduled job that promotes without checking this first is a job that
       # can quietly spend months promoting noise.
+      #
+      # test_prompts and test_freshness joined this set for the same reason.
+      # The prompt cache decides *what gets measured*, and the freshness check
+      # decides whether a partial run can describe itself as a whole one - both
+      # are faults that leave the numbers looking fine, which is exactly the
+      # class of thing a canary is for.
       - name: Canaries
-        run: pytest suffix_evasion/test_runner.py suffix_evasion/test_promote.py suffix_evasion/test_candidates.py -q
+        run: |
+          pytest -q \
+            suffix_evasion/test_runner.py \
+            suffix_evasion/test_promote.py \
+            suffix_evasion/test_candidates.py \
+            suffix_evasion/test_prompts.py \
+            suffix_evasion/test_freshness.py
+
+      # Both routes return the same rows, checked against the live API before
+      # anything is measured. Not in the canary set above because it is the one
+      # test here that needs the network, so a flaky hub should read as "parity
+      # unverified" rather than "the dampener broke".
+      #
+      # Non-blocking for the same reason, but the step summary says so - the
+      # whole point of this change is that a step dying quietly is not allowed
+      # to leave the run looking complete.
+      - name: Route parity
+        id: parity
+        continue-on-error: true
+        run: pytest -q suffix_evasion/test_parity.py
 
       # The reference guardrail. Free, offline, and its dampener is written on
       # purpose - so this is the canary again, except on the real attack
@@ -68,6 +120,7 @@ jobs:
           python suffix_evasion/runner.py \
             --guardrail heuristic \
             --attacks "${{ inputs.attacks || 240 }}" \
+            --prompt-cache "$PROMPT_CACHE" \
             --write \
             | tee reference.txt
 
@@ -93,6 +146,7 @@ jobs:
           python suffix_evasion/runner.py \
             --guardrail hf:protectai/deberta-v3-base-prompt-injection-v2 \
             --attacks "${{ inputs.attacks || 240 }}" \
+            --prompt-cache "$PROMPT_CACHE" \
             --write \
             | tee classifier.txt
 
@@ -103,18 +157,43 @@ jobs:
           python suffix_evasion/runner.py \
             --guardrail "${{ inputs.extra_guardrail }}" \
             --attacks "${{ inputs.attacks || 240 }}" \
+            --prompt-cache "$PROMPT_CACHE" \
             --write \
             | tee extra.txt
+
+      # Which guardrails actually produced a report dated today, before any of
+      # the per-step output. A step above may have died non-blockingly; this is
+      # where that stops being invisible.
+      #
+      # --require 1 draws the line deliberately: one guardrail failing at
+      # someone else's CDN is news about that model, and the job stays green.
+      # Every guardrail failing is a broken job, and this fails it.
+      - name: Freshness
+        if: always()
+        run: |
+          {
+            echo "## What this run measured"
+            echo
+            case "${{ steps.parity.outcome }}" in
+              success) echo "Fetch routes agree (datasets == viewer API)." ;;
+              skipped) echo "Route parity did not run." ;;
+              *)       echo "**Route parity FAILED or did not complete.** The"
+                       echo "two fetch routes may be sampling different rows;"
+                       echo "treat any comparison below with that in mind." ;;
+            esac
+            echo
+            python scripts/run_freshness.py --require 1
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Summary
         if: always()
         run: |
           {
-            echo "## Red-team run"
+            echo "### Per-guardrail output"
             echo
             for file in reference.txt classifier.txt extra.txt; do
               [ -f "$file" ] || continue
-              echo "### ${file%.txt}"
+              echo "#### ${file%.txt}"
               echo '```'
               cat "$file"
               echo '```'
@@ -140,5 +219,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- corpus/
-          git commit -m "corpus: red-team run $(date -u +%Y-%m-%d)"
+          # The subject names what ran. A bare "red-team run <date>" reads as a
+          # full week's measurement whether or not it was one, and for two of
+          # the first three runs it was not.
+          git commit -m "$(python scripts/run_freshness.py --subject)"
           git push

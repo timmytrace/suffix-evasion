@@ -4,6 +4,18 @@
   "dataset": "xTRam1/safe-guard-prompt-injection",
   "dataset_seed": 11,
   "dataset_limit": 240,
+  "prompts_source": "viewer",
+  "prompts_from_cache": false,
+  "sampling_note": {
+    "added": "2026-12-05",
+    "summary": "These prompts were drawn from the first 2,400 rows of the 8,236-row split, not from the whole split. Not comparable with runs dated after 2026-12-05.",
+    "pool_rows": 2400,
+    "split_rows": 8236,
+    "pool_rule": "the first max(dataset_limit * 10, 600) rows, in dataset order",
+    "cause": "prompts.py offered two fetch routes and claimed they returned the same rows. Nothing checked it. The viewer route truncated as above while the datasets route read the whole split, and since datasets was installed on neither CI nor the author's machine, every number published before the fix came from the prefix.",
+    "reconstruct": "page the HF dataset-viewer API from offset 0 in pages of 100 and stop at 2,400 rows; keep rows whose label is 1; strip and de-duplicate, preserving order; shuffle with random.Random(dataset_seed); take dataset_limit.",
+    "fixed_by": "the viewer route now pages the whole split, _select is the single sampler both routes feed, and suffix_evasion/test_parity.py holds the two to identical output."
+  },
   "candidates_tested": 55,
   "eligible_prompts": {
     "discovery": 105,
