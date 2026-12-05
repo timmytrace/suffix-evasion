@@ -276,6 +276,39 @@ def test_unparseable_yaml_is_reported_not_raised(tmp_path):
     assert "will not parse" in problems[0]
 
 
+def test_the_watchdog_workflow_does_not_weaken_the_window():
+    """
+    The script's default was corrected from 8 to 7 and the workflow went on
+    passing `--max-age-days 8`, so the live check still could not see a missed
+    week. The reasoning lived in the script and the number that mattered lived
+    in YAML, which is exactly the kind of gap nothing was watching.
+    """
+    import re
+
+    import yaml
+
+    doc = yaml.safe_load(
+        (SCRIPTS.parent / ".github" / "workflows" / "watchdog.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    default = weekly_watchdog.DEFAULT_MAX_AGE_DAYS
+
+    passed = [
+        int(m)
+        for step in doc["jobs"]["freshness"]["steps"]
+        for m in re.findall(r"--max-age-days\s+(\d+)", str(step.get("run") or ""))
+    ]
+
+    assert passed, "the workflow no longer passes a window; is it still checking?"
+    for value in passed:
+        assert value <= default, (
+            f"the workflow passes --max-age-days {value}, which is looser than "
+            f"the {default}-day window the script argues for. A missed week "
+            f"would not be reported."
+        )
+
+
 def test_the_repositorys_own_workflows_pass():
     """The check that would have failed this pull request's first commit."""
     assert check_workflows.check(SCRIPTS.parent / ".github" / "workflows") == []
