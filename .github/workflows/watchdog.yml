@@ -53,5 +53,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
-          python scripts/weekly_watchdog.py --max-age-days 8 \
+          python scripts/weekly_watchdog.py --max-age-days 7 \
             | tee -a "$GITHUB_STEP_SUMMARY"

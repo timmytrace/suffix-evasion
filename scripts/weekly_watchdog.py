@@ -32,7 +32,7 @@ digging. These three causes want different responses, so it names them:
   ran, wrote none  the job succeeded but committed no fresh report, so the
                   write path or the corpus is the thing to look at.
 
-    python scripts/weekly_watchdog.py --max-age-days 8
+    python scripts/weekly_watchdog.py --max-age-days 7
 
 Exit status is 1 when the newest report is older than the window. That is the
 whole alerting mechanism: a scheduled workflow that fails sends mail, which
@@ -52,6 +52,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RUNS = ROOT / "corpus" / "runs"
 API = "https://api.github.com"
+
+#: How old the newest report may be, derived from the two schedules rather
+#: than picked. The red-team job runs Thursday and the watchdog Friday, so a
+#: healthy week leaves a report one day old and a single missed Thursday
+#: leaves one eight days old. Seven catches exactly one miss. The watchdog
+#: workflow is tested against this value so the two cannot drift apart again.
+DEFAULT_MAX_AGE_DAYS = 7
 
 
 def newest_report(runs_dir: Path) -> tuple[date | None, str | None]:
@@ -171,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--max-age-days",
         type=int,
-        default=7,
+        default=DEFAULT_MAX_AGE_DAYS,
         help=(
             "how old the newest report may be. Default 7, worked out from the "
             "two schedules rather than picked: the job runs Thursday and this "
