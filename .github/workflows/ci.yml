@@ -61,6 +61,17 @@ jobs:
       # inspect_ai.eval() over hand-written prompts, so it covers the solver,
       # scorer and metric contracts - the things that break when Inspect moves
       # - without a bad afternoon at someone else's API turning this red.
+      # Before the tests, because this one catches a class of mistake the
+      # tests cannot see: a workflow file so broken that GitHub will not start
+      # any job in it. That shipped to main on 4 December and the only symptom
+      # was a run with zero jobs, attached to no pull-request check. It runs
+      # here, on every push, because by the time it could be noticed anywhere
+      # else the weekly job has already skipped a week.
+      #
+      # PyYAML comes with inspect-ai, so this adds no dependency.
+      - name: Workflow files
+        run: python scripts/check_workflows.py
+
       - name: Tests
         run: pytest suffix_evasion/ -v
 

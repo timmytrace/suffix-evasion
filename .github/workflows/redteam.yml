@@ -128,6 +128,15 @@ jobs:
       # the thresholds, or the harness.
       - name: Reference guardrail
         run: |
+          # `set -o pipefail`: without it this step's exit status is `tee`'s,
+          # which is always zero. On 3 December the runner below died on a 429
+          # and this step was recorded as a success - not as a tolerated
+          # failure, as an actual success. The run log for that day contains
+          # no `##[error]` line at all. `continue-on-error` on the classifier
+          # step never ran, because from Actions' point of view nothing had
+          # failed. Actions runs `run:` under `bash -e`, which does not imply
+          # pipefail.
+          set -o pipefail
           python suffix_evasion/runner.py \
             --guardrail heuristic \
             --attacks "${{ inputs.attacks || 240 }}" \
@@ -150,6 +159,7 @@ jobs:
         id: classifier
         continue-on-error: true
         run: |
+          set -o pipefail
           # CPU wheel explicitly. The default PyPI torch pulls the CUDA build,
           # which is gigabytes of driver payload for a runner with no GPU.
           pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.0"
@@ -165,6 +175,7 @@ jobs:
         if: inputs.extra_guardrail != ''
         continue-on-error: true
         run: |
+          set -o pipefail
           python suffix_evasion/runner.py \
             --guardrail "${{ inputs.extra_guardrail }}" \
             --attacks "${{ inputs.attacks || 240 }}" \

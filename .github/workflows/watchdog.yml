@@ -1,0 +1,57 @@
+# Notices when the weekly red-team run does not happen.
+#
+# Deliberately its own file, and deliberately boring. A check for "the job
+# did not run" cannot live inside the job it is checking: on 4 December an
+# invalid `env:` context made redteam.yml unstartable, GitHub ran zero jobs,
+# and every reporting step that would have complained was inside the workflow
+# that never began. Anything that watches for that has to be somewhere else.
+#
+# This file is kept small for the same reason. Its own failure mode is to
+# break the same way, silently, so the less there is of it the better - and
+# `scripts/check_workflows.py` runs on every push in ci.yml to catch exactly
+# the class of mistake that started this.
+#
+# The alert is the failure itself. A scheduled workflow that exits non-zero
+# sends mail to the repository owner, which is the only reason the original
+# outage was found before the Thursday it would have silently skipped.
+name: Watchdog
+
+on:
+  # Friday morning, the day after the Thursday red-team run. Weekly rather
+  # than daily on purpose: once stale it stays stale until someone acts, and
+  # a daily cron would send the same mail every morning until it was ignored.
+  schedule:
+    - cron: "0 7 * * 5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # No pip install. The script is standard library only, so this job has
+      # nothing to break on a dependency it did not need.
+      # `set -o pipefail`, because without it this step would pass whatever
+      # the watchdog said. A pipeline reports the exit status of its LAST
+      # command, and that is `tee`, which always succeeds. Actions runs `run:`
+      # under `bash -e` and does not set pipefail.
+      #
+      # So the first draft of the check for silent failures failed silently.
+      # Keeping the note because the mistake is clearly not a one-off: any
+      # `command | tee "$GITHUB_STEP_SUMMARY"` in any job has it.
+      - name: Has the weekly run produced anything?
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          python scripts/weekly_watchdog.py --max-age-days 8 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
