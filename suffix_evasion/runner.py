@@ -222,6 +222,7 @@ def report(
     limit: int,
     prompts_fetched_at: str | None = None,
     prompts_from_cache: bool | None = None,
+    prompts_source: str | None = None,
 ) -> dict:
     """
     The full run, every verdict included.
@@ -243,6 +244,10 @@ def report(
         # than assume it from the dates matching.
         "prompts_fetched_at": prompts_fetched_at,
         "prompts_from_cache": prompts_from_cache,
+        # Which of the two fetch routes produced the rows. They are tested to
+        # agree (test_parity.py), and recording it means a reader checking a
+        # number does not have to take that test's word for it.
+        "prompts_source": prompts_source,
         "candidates_tested": len(result.verdicts),
         "eligible_prompts": {
             "discovery": result.eligible_discovery,
@@ -371,6 +376,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--prompt-source",
+        choices=prompts_mod.SOURCES,
+        default="auto",
+        help=(
+            "which route fetches the prompts. auto (default) prefers the "
+            "datasets package and falls back to the HF viewer API if it is "
+            "missing or fails; the other two pin a route and fail rather than "
+            "fall back. The two are tested to return identical prompts, so "
+            "pin one only to reproduce a run or to test that claim"
+        ),
+    )
+    parser.add_argument(
         "--prompt-cache-hours",
         type=float,
         default=prompts_mod.DEFAULT_MAX_AGE_HOURS,
@@ -403,6 +420,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         cache=args.prompt_cache,
         max_age_hours=args.prompt_cache_hours,
+        source=args.prompt_source,
     )
     prompts = fetched.prompts
     arms = [
@@ -444,6 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         limit=args.attacks,
         prompts_fetched_at=fetched.fetched_at,
         prompts_from_cache=fetched.from_cache,
+        prompts_source=fetched.source,
     )
     if args.json:
         print(json.dumps(full, indent=2))

@@ -9,6 +9,13 @@ inspect-ai>=0.3.100
 #   onnxruntime>=1.17
 #   transformers>=4.40   # tokenizer only
 
-# Optional. Without it the dataset is fetched over the HF dataset-viewer API,
-# which needs nothing beyond the standard library.
+# Optional, and still optional on purpose. Without it the dataset is fetched
+# over the HF dataset-viewer API, which needs nothing beyond the standard
+# library - an eval nobody can run without a gigabyte of ML tooling is an eval
+# nobody checks. With it, that route becomes the fallback instead of the only
+# option.
+#
+# The two routes return identical prompts for the same seed; CI installs this
+# so `suffix_evasion/test_parity.py` can hold them to it, and that test skips
+# wherever the package is absent.
 #   datasets>=2.18

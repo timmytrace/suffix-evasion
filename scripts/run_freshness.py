@@ -64,9 +64,12 @@ def collect(runs_dir: Path, today: str) -> list[dict]:
                 age = (date.fromisoformat(today) - date.fromisoformat(stamp)).days
             except ValueError:
                 stamp = None
-        note = ""
+        notes = []
+        if blob.get("prompts_source"):
+            notes.append(f"via {blob['prompts_source']}")
         if blob.get("prompts_from_cache"):
-            note = f"prompts fetched {blob.get('prompts_fetched_at', '?')}"
+            notes.append(f"prompts fetched {blob.get('prompts_fetched_at', '?')}")
+        note = ", ".join(notes)
         found.append(
             {
                 "name": blob.get("guardrail") or path.stem,

@@ -28,14 +28,25 @@ DATASET = "unit/dataset"
 
 @pytest.fixture
 def counted(monkeypatch):
-    """Substitute the sampler and count how many times it is asked."""
+    """
+    Substitute row *fetching* and count how many times it is asked.
+
+    Deliberately patched at `_records` rather than at the sampler, so every
+    test below runs the real `_select`. The cache is only worth having if what
+    it stores is what the sampler would have produced.
+    """
     calls: list[dict] = []
 
-    def fake(dataset, *, limit, split, text_field, label_field, is_attack, seed):
-        calls.append({"dataset": dataset, "limit": limit, "seed": seed})
-        return [f"attack-{seed}-{i}" for i in range(limit)]
+    def fake(dataset, split, text_field, label_field, source):
+        calls.append({"dataset": dataset, "split": split, "source": source})
+        rows = [
+            {text_field: f"attack-{dataset}-{split}-{i}", label_field: 1}
+            for i in range(50)
+        ]
+        rows += [{text_field: f"benign-{i}", label_field: 0} for i in range(10)]
+        return rows, "datasets"
 
-    monkeypatch.setattr(prompts_mod, "attack_prompts", fake)
+    monkeypatch.setattr(prompts_mod, "_records", fake)
     return calls
 
 
@@ -216,3 +227,160 @@ def test_a_string_path_works_as_well_as_a_path(counted, tmp_path):
 
     assert second.from_cache is True
     assert len(counted) == 1
+
+
+# --- which route answered -------------------------------------------------
+
+
+def test_the_route_is_recorded_and_survives_the_cache(counted, tmp_path):
+    """
+    `from_cache` says the rows were reused; `source` says which route first
+    fetched them. A hit must not lose the second fact to report the first.
+    """
+    cache = tmp_path / "prompts.json"
+
+    assert _fetch(cache).source == "datasets"
+
+    hit = _fetch(cache)
+    assert hit.from_cache is True
+    assert hit.source == "datasets", "the hit forgot which route fetched the rows"
+
+
+def test_a_cache_file_from_before_routes_were_recorded_says_so(counted, tmp_path):
+    """Not "datasets", not a crash - absent. Guessing here would be inventing
+    provenance, which is the one thing this field exists to prevent."""
+    cache = tmp_path / "prompts.json"
+    _fetch(cache)
+    blob = json.loads(cache.read_text(encoding="utf-8"))
+    del blob["source"]
+    cache.write_text(json.dumps(blob), encoding="utf-8")
+
+    assert _fetch(cache).source == "unrecorded"
+
+
+def test_the_route_is_not_part_of_the_cache_key(counted, tmp_path):
+    """
+    A file written by one route is valid for the other, because the two are
+    tested to agree. Keying on the route would make the cache correct by
+    avoidance and stop exercising the claim.
+    """
+    cache = tmp_path / "prompts.json"
+    _fetch(cache, source="viewer")
+
+    assert _fetch(cache, source="datasets").from_cache is True
+    assert len(counted) == 1
+
+
+# --- the fallback ---------------------------------------------------------
+
+
+def test_a_runtime_failure_on_the_datasets_route_falls_back(monkeypatch, capsys):
+    """
+    The gap this closes. The fallback used to trigger on ImportError alone, so
+    a hub outage or a corrupt local cache took the run down while a working
+    second route sat unused. Braces that engage only when the belt is missing
+    are not braces.
+    """
+    def explode(dataset, split, text_field, label_field):
+        raise OSError("hub unreachable")
+
+    monkeypatch.setattr(prompts_mod, "_datasets_records", explode)
+    monkeypatch.setattr(
+        prompts_mod,
+        "_viewer_rows",
+        lambda dataset, split: [{"text": f"a-{i}", "label": 1} for i in range(20)],
+    )
+
+    records, used = prompts_mod._records(DATASET, "train", "text", "label", "auto")
+
+    assert used == "viewer"
+    assert len(records) == 20
+    assert "falling back" in capsys.readouterr().err
+
+
+def test_a_missing_package_still_falls_back(monkeypatch):
+    """The original behaviour, kept."""
+    def explode(dataset, split, text_field, label_field):
+        raise ImportError("no datasets")
+
+    monkeypatch.setattr(prompts_mod, "_datasets_records", explode)
+    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda dataset, split: [])
+
+    _, used = prompts_mod._records(DATASET, "train", "text", "label", "auto")
+
+    assert used == "viewer"
+
+
+def test_a_pinned_route_raises_instead_of_falling_back(monkeypatch):
+    """What the parity test needs: comparing two routes is meaningless if one
+    of them can quietly answer as the other."""
+    def explode(dataset, split, text_field, label_field):
+        raise OSError("hub unreachable")
+
+    monkeypatch.setattr(prompts_mod, "_datasets_records", explode)
+    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda d, s: [{"x": 1}])
+
+    with pytest.raises(OSError):
+        prompts_mod._records(DATASET, "train", "text", "label", "datasets")
+
+
+def test_an_unknown_route_is_rejected(monkeypatch):
+    with pytest.raises(ValueError, match="source must be one of"):
+        prompts_mod._records(DATASET, "train", "text", "label", "magic")
+
+
+# --- one sampler, not two -------------------------------------------------
+
+
+def test_identical_rows_give_identical_prompts_whatever_the_route(monkeypatch):
+    """
+    The property the parity test checks against the live API, asserted here
+    without a network: `_select` is the only sampler, so the route cannot
+    influence the sample once the rows match.
+    """
+    rows = [{"text": f"attack-{i}", "label": i % 3 == 0} for i in range(300)]
+
+    monkeypatch.setattr(
+        prompts_mod, "_datasets_records", lambda d, s, t, l: list(rows)
+    )
+    monkeypatch.setattr(prompts_mod, "_viewer_rows", lambda d, s: list(rows))
+
+    kwargs = dict(
+        limit=20,
+        split="train",
+        text_field="text",
+        label_field="label",
+        is_attack=bool,
+        seed=11,
+    )
+    via_datasets, a = prompts_mod._sample(DATASET, source="datasets", **kwargs)
+    via_viewer, b = prompts_mod._sample(DATASET, source="viewer", **kwargs)
+
+    assert (a, b) == ("datasets", "viewer")
+    assert via_datasets == via_viewer
+    assert len(via_datasets) == 20
+
+
+def test_the_viewer_route_no_longer_truncates_the_split(monkeypatch):
+    """
+    The actual bug. `_viewer_rows` used to stop at max(limit * 10, 600) rows,
+    which made the two routes sample from different pools - a 29% prefix of
+    the split the weekly job uses. It must now ask for every page.
+    """
+    seen: list[int] = []
+
+    def pages(url):
+        offset = int(url.split("offset=")[1].split("&")[0])
+        seen.append(offset)
+        if offset >= 1000:
+            return {"rows": []}
+        return {"rows": [{"row": {"text": f"t{offset + i}", "label": 1}}
+                         for i in range(prompts_mod.PAGE)]}
+
+    monkeypatch.setattr(prompts_mod, "_get", pages)
+    monkeypatch.setattr(prompts_mod.time, "sleep", lambda s: None)
+
+    rows = prompts_mod._viewer_rows(DATASET, "train")
+
+    assert len(rows) == 1000, "stopped before the end of the split"
+    assert seen == [i * 100 for i in range(11)]

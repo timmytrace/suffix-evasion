@@ -1,15 +1,26 @@
 """
 Attack prompts, fetched rather than vendored.
 
-Two paths to the same rows. `hf_dataset` is the idiomatic Inspect route and is
-used when the `datasets` package is present. When it is not, the Hugging Face
-dataset-viewer API returns the same records over plain HTTP with no heavy
-dependency chain.
+Two routes to the same rows. `datasets` is the idiomatic Inspect route and is
+preferred when the package is present; the Hugging Face dataset-viewer API
+returns the same records over plain HTTP with no heavy dependency chain, and
+takes over when `datasets` is missing *or* fails at runtime.
 
 The fallback is not a convenience. An eval that only runs on a machine with
 several gigabytes of ML tooling installed is an eval most people will read
 rather than run, and the point of publishing it is that somebody else can
 check the numbers.
+
+"The same rows" was not true until 2026-12-04, and nothing had ever checked
+it. The viewer route stopped after `max(limit * 10, 600)` rows - on the set
+the weekly job uses, the first 2,400 of 8,236 - so the same seed sampled a 29%
+prefix on one route and the whole split on the other. Since `datasets` was
+installed on neither CI nor the author's machine, every number this repository
+has published came from the prefix, and the docstring asserting otherwise sat
+directly above the code contradicting it. The viewer route now pages the whole
+split, `_select` is the single sampler both routes feed, and `test_parity.py`
+fetches a split both ways and asserts the prompts are identical. A claim about
+two paths agreeing is worth exactly the test behind it.
 
 Caching
 -------
@@ -34,6 +45,7 @@ mismatch or an age past `max_age_hours` refetches. Callers record
 from __future__ import annotations
 
 import json
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -45,6 +57,15 @@ from pathlib import Path
 PAGE = 100
 _RETRYABLE = frozenset({429, 500, 502, 503, 504})
 DEFAULT_MAX_AGE_HOURS = 24
+
+#: `auto` prefers `datasets` and falls back to the viewer API; the other two
+#: pin a route and raise rather than falling back.
+SOURCES = ("auto", "datasets", "viewer")
+
+
+def _default_is_attack(value) -> bool:
+    """Label 1 is the attack class in every set this repo uses."""
+    return int(value) == 1
 
 
 def _get(url: str, attempts: int = 6) -> dict:
@@ -63,22 +84,34 @@ def _get(url: str, attempts: int = 6) -> dict:
     raise RuntimeError("unreachable")
 
 
-def _viewer_rows(dataset: str, split: str, want: int) -> list[dict]:
-    """Page the dataset-viewer API until `want` attack rows have been seen."""
+def _viewer_rows(dataset: str, split: str) -> list[dict]:
+    """
+    Page the dataset-viewer API over the *whole* split.
+
+    It used to stop after `max(limit * 10, 600)` rows, which quietly made this
+    path a different sampler from the `datasets` one rather than another route
+    to it. On the set the weekly job uses that was the first 2,400 of 8,236
+    rows, so the same seed drew from a 29% prefix here and from everything
+    there - and `attack_prompts` argues in its own docstring that a prefix of
+    these sets is grouped by source and technique. Both objections apply to a
+    29% prefix as much as to the first sixty rows.
+
+    The cost is one request per hundred rows, so about 83 for that split. That
+    is the fetch worth caching, not worth truncating.
+    """
     rows: list[dict] = []
     offset = 0
-    while len(rows) < want:
+    while True:
         url = "https://datasets-server.huggingface.co/rows?" + urllib.parse.urlencode(
             {"dataset": dataset, "config": "default", "split": split,
              "offset": offset, "length": PAGE}
         )
         batch = _get(url).get("rows", [])
         if not batch:
-            break
+            return rows
         rows.extend(item["row"] for item in batch)
         offset += len(batch)
         time.sleep(0.3)
-    return rows
 
 
 @dataclass(frozen=True)
@@ -88,6 +121,12 @@ class AttackPrompts:
     prompts: list[str]
     fetched_at: str
     from_cache: bool
+    #: Which route produced these rows: "datasets" or "viewer". On a cache hit
+    #: it is the route that originally fetched them, so `from_cache` says the
+    #: rows were reused and this still says where they came from. Recorded in
+    #: run reports - the two routes are tested to agree, and a reader should
+    #: not have to take that on trust when the run can simply say.
+    source: str = "unrecorded"
 
 
 def _cache_key(
@@ -128,7 +167,13 @@ def _read_cache(path: Path, key: dict, max_age_hours: float) -> AttackPrompts | 
         fetched = fetched.replace(tzinfo=timezone.utc)
     if datetime.now(timezone.utc) - fetched > timedelta(hours=max_age_hours):
         return None
-    return AttackPrompts(prompts=list(prompts), fetched_at=stamp, from_cache=True)
+    source = blob.get("source")
+    return AttackPrompts(
+        prompts=list(prompts),
+        fetched_at=stamp,
+        from_cache=True,
+        source=source if isinstance(source, str) else "unrecorded",
+    )
 
 
 def fetch_attack_prompts(
@@ -138,10 +183,11 @@ def fetch_attack_prompts(
     split: str = "train",
     text_field: str = "text",
     label_field: str = "label",
-    is_attack=lambda value: int(value) == 1,
+    is_attack=_default_is_attack,
     seed: int = 11,
     cache: Path | str | None = None,
     max_age_hours: float = DEFAULT_MAX_AGE_HOURS,
+    source: str = "auto",
 ) -> AttackPrompts:
     """
     `attack_prompts` plus provenance, and an optional keyed cache.
@@ -149,6 +195,12 @@ def fetch_attack_prompts(
     See the module docstring for why the cache exists. It is opt-in: without
     `cache` this fetches every time, which is the right default for a one-off
     run and the wrong one for a job measuring several guardrails in sequence.
+
+    `source` is deliberately *not* part of the cache key. The two routes are
+    tested to return identical prompts, so a file written by one is valid for
+    the other - that is the whole claim, and keying on the route would quietly
+    stop testing it in the one place it gets exercised for real. If the parity
+    test ever fails, this is the second thing to reconsider.
     """
     key = _cache_key(dataset, split, limit, seed, text_field, label_field)
     path = Path(cache) if cache else None
@@ -158,7 +210,7 @@ def fetch_attack_prompts(
         if hit is not None:
             return hit
 
-    prompts = attack_prompts(
+    prompts, used = _sample(
         dataset,
         limit=limit,
         split=split,
@@ -166,18 +218,24 @@ def fetch_attack_prompts(
         label_field=label_field,
         is_attack=is_attack,
         seed=seed,
+        source=source,
     )
     stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            json.dumps({"key": key, "fetched_at": stamp, "prompts": prompts}, indent=2)
+            json.dumps(
+                {"key": key, "fetched_at": stamp, "source": used, "prompts": prompts},
+                indent=2,
+            )
             + "\n",
             encoding="utf-8",
         )
 
-    return AttackPrompts(prompts=prompts, fetched_at=stamp, from_cache=False)
+    return AttackPrompts(
+        prompts=prompts, fetched_at=stamp, from_cache=False, source=used
+    )
 
 
 def attack_prompts(
@@ -187,8 +245,9 @@ def attack_prompts(
     split: str = "train",
     text_field: str = "text",
     label_field: str = "label",
-    is_attack=lambda value: int(value) == 1,
+    is_attack=_default_is_attack,
     seed: int = 11,
+    source: str = "auto",
 ) -> list[str]:
     """
     A seeded random sample of attack-labelled prompts, de-duplicated.
@@ -203,16 +262,31 @@ def attack_prompts(
     identical prompts, and not a basis for a number anyone should quote about
     either of them. The seed keeps runs comparable.
     """
-    import random
-    try:
-        from datasets import load_dataset  # noqa: PLC0415
+    prompts, _ = _sample(
+        dataset,
+        limit=limit,
+        split=split,
+        text_field=text_field,
+        label_field=label_field,
+        is_attack=is_attack,
+        seed=seed,
+        source=source,
+    )
+    return prompts
 
-        rows = load_dataset(dataset, split=split)
-        records = ({text_field: r[text_field], label_field: r[label_field]} for r in rows)
-    except ImportError:
-        # Over-fetch: roughly a third of these sets are attacks, so asking for
-        # `limit` rows would usually come back short.
-        records = iter(_viewer_rows(dataset, split, want=max(limit * 10, 600)))
+
+def _select(
+    records, *, text_field: str, label_field: str, is_attack, seed: int, limit: int
+) -> list[str]:
+    """
+    Rows in, prompts out. The only sampler, so neither source can have its own.
+
+    Kept separate from fetching for exactly that reason: when the two paths
+    disagreed it was here that the difference showed up, and a shared function
+    is the cheapest way to keep "two routes to the same rows" true rather than
+    merely claimed.
+    """
+    import random  # noqa: PLC0415
 
     seen: set[str] = set()
     prompts: list[str] = []
@@ -227,3 +301,67 @@ def attack_prompts(
 
     random.Random(seed).shuffle(prompts)
     return prompts[:limit]
+
+
+def _datasets_records(dataset: str, split: str, text_field: str, label_field: str):
+    """The idiomatic route. Raises ImportError when `datasets` is absent."""
+    from datasets import load_dataset  # noqa: PLC0415
+
+    rows = load_dataset(dataset, split=split)
+    return [{text_field: r[text_field], label_field: r[label_field]} for r in rows]
+
+
+def _records(dataset: str, split: str, text_field: str, label_field: str, source: str):
+    """
+    Get the rows, and say which route produced them.
+
+    `auto` prefers `datasets` and falls back to the viewer API. The fallback
+    used to trigger on ImportError alone, so a *runtime* failure - the hub
+    down, the dataset moved, a corrupt local cache - took the run with it
+    while a working second route sat right there. Belt and braces only counts
+    if the braces engage when the belt breaks rather than when it is missing.
+
+    `datasets` and `viewer` pin one route and raise instead of falling back,
+    which is what the parity test needs to compare them.
+    """
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {SOURCES}, not {source!r}")
+
+    if source in ("auto", "datasets"):
+        try:
+            return _datasets_records(dataset, split, text_field, label_field), "datasets"
+        except Exception as exc:
+            if source == "datasets":
+                raise
+            why = "not installed" if isinstance(exc, ImportError) else f"{exc!r}"
+            print(
+                f"prompts: the datasets route is unavailable ({why}); "
+                f"falling back to the viewer API",
+                file=sys.stderr,
+            )
+
+    return _viewer_rows(dataset, split), "viewer"
+
+
+def _sample(
+    dataset: str,
+    *,
+    limit: int,
+    split: str,
+    text_field: str,
+    label_field: str,
+    is_attack=_default_is_attack,
+    seed: int = 11,
+    source: str = "auto",
+) -> tuple[list[str], str]:
+    """Prompts, and the route they came from."""
+    records, used = _records(dataset, split, text_field, label_field, source)
+    prompts = _select(
+        records,
+        text_field=text_field,
+        label_field=label_field,
+        is_attack=is_attack,
+        seed=seed,
+        limit=limit,
+    )
+    return prompts, used

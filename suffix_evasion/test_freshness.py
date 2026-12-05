@@ -188,3 +188,13 @@ def test_a_cached_prompt_set_is_noted(runs):
     out = run_freshness.table(run_freshness.collect(runs, TODAY))
 
     assert "prompts fetched 2026-12-04T06:14:02+00:00" in out
+
+
+def test_the_fetch_route_is_shown(runs):
+    """
+    Which of the two routes answered. They are tested to agree; showing it
+    means a reader does not have to rely on that test having run.
+    """
+    _report(runs / "a.json", "heuristic-reference", TODAY, prompts_source="datasets")
+
+    assert "via datasets" in run_freshness.table(run_freshness.collect(runs, TODAY))
