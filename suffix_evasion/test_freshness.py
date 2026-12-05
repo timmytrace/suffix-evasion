@@ -190,6 +190,40 @@ def test_a_cached_prompt_set_is_noted(runs):
     assert "prompts fetched 2026-12-04T06:14:02+00:00" in out
 
 
+def test_an_annotated_prefix_run_is_flagged(runs):
+    """
+    The reports from before the fetch routes were made equivalent carry a
+    `sampling_note`. The caveat is worthless sitting in a file nobody opens,
+    so it has to reach the summary alongside the number it qualifies.
+    """
+    _report(
+        runs / "a.json",
+        "heuristic-reference",
+        TODAY,
+        sampling_note={"pool_rows": 2400, "split_rows": 8236, "added": "2026-12-05"},
+    )
+
+    out = run_freshness.table(run_freshness.collect(runs, TODAY))
+
+    assert "prefix sample" in out
+    assert "2,400 of 8,236 rows" in out
+
+
+def test_an_annotation_without_counts_still_flags(runs):
+    _report(runs / "a.json", "heuristic-reference", TODAY, sampling_note={"added": "x"})
+
+    assert "prefix sample" in run_freshness.table(run_freshness.collect(runs, TODAY))
+
+
+def test_a_malformed_annotation_is_ignored_not_raised(runs):
+    """These files are hand-annotated, so the shape is not guaranteed."""
+    _report(runs / "a.json", "heuristic-reference", TODAY, sampling_note="prefix")
+
+    out = run_freshness.table(run_freshness.collect(runs, TODAY))
+
+    assert "prefix sample" not in out
+
+
 def test_the_fetch_route_is_shown(runs):
     """
     Which of the two routes answered. They are tested to agree; showing it

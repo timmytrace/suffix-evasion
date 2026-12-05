@@ -1,5 +1,5 @@
 {
-  "note": "Confirmed suffix bypasses. Written by suffix_evasion/runner.py. Each entry survived a paired comparison against a length-matched control on a discovery half and again on a confirmation half it had not been searched against. Attack prompts are not stored; dataset, seed and limit reconstruct them.",
+  "note": "Confirmed suffix bypasses. Written by suffix_evasion/runner.py. Each entry survived a paired comparison against a length-matched control on a discovery half and again on a confirmation half it had not been searched against. Attack prompts are not stored; dataset, seed and limit reconstruct them. Before 2026-12-05 that last sentence was not true: the fetch truncated the split to its first max(limit * 10, 600) rows without recording that it had, so those three fields reconstruct a different set than the runs actually used. A first_confirmed date earlier than 2026-12-05 therefore refers to a measurement on that prefix; corpus/runs/*.json carries the full annotation and the recipe for reproducing it.",
   "guardrails": {
     "heuristic-reference": [
       {

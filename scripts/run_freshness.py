@@ -69,6 +69,16 @@ def collect(runs_dir: Path, today: str) -> list[dict]:
             notes.append(f"via {blob['prompts_source']}")
         if blob.get("prompts_from_cache"):
             notes.append(f"prompts fetched {blob.get('prompts_fetched_at', '?')}")
+        # An annotated report is one measured before the two fetch routes were
+        # made equivalent. Surfaced here so the caveat travels with the number
+        # instead of waiting in a file nobody opens.
+        sampling = blob.get("sampling_note")
+        if isinstance(sampling, dict):
+            pool, total = sampling.get("pool_rows"), sampling.get("split_rows")
+            if pool and total:
+                notes.append(f"**prefix sample** ({pool:,} of {total:,} rows)")
+            else:
+                notes.append("**prefix sample**")
         note = ", ".join(notes)
         found.append(
             {
