@@ -146,8 +146,11 @@ def save(
             "without recording that it had, so those three fields reconstruct "
             "a different set than the runs actually used. A first_confirmed "
             "date earlier than 2026-12-05 therefore refers to a measurement "
-            "on that prefix; corpus/runs/*.json carries the full annotation "
-            "and the recipe for reproducing it."
+            "on that prefix. Both affected reports were annotated in place "
+            "with the explanation and a reconstruction recipe, and the first "
+            "post-fix run then overwrote both files - a report holds one "
+            "measurement, not a history - so that annotation now lives only "
+            "in git: `git log -S sampling_note -p -- corpus/runs/` prints it."
         ),
         "guardrails": {
             guardrail: [item.to_json() for item in items]

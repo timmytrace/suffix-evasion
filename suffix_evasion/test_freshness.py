@@ -224,6 +224,54 @@ def test_a_malformed_annotation_is_ignored_not_raised(runs):
     assert "prefix sample" not in out
 
 
+def test_the_standing_note_points_somewhere_that_still_has_the_annotation():
+    """
+    corpus/confirmed.json carries a standing caveat: a `first_confirmed` date
+    before 2026-12-05 was measured on the truncated prefix, and it tells the
+    reader where the full explanation is. That pointer died the moment the
+    bug was fixed - the first post-fix run overwrote both reports and took
+    their `sampling_note` with them, because a report holds one measurement
+    rather than a history.
+
+    So the caveat is only as good as its pointer, and the pointer is prose in
+    a file nobody diffs. Whichever place it names, that place has to have it.
+    """
+    import subprocess
+
+    root = Path(__file__).resolve().parent.parent
+    note = json.loads((root / "corpus" / "confirmed.json").read_text(encoding="utf-8"))[
+        "note"
+    ]
+    runs_dir = root / "corpus" / "runs"
+
+    live = [p for p in runs_dir.glob("*.json") if "sampling_note" in p.read_text("utf-8")]
+
+    if "corpus/runs/*.json carries" in note:
+        assert live, (
+            "the note sends readers to corpus/runs/*.json for the prefix "
+            "annotation and no report there has one any more. A run has "
+            "overwritten them; repoint the note at git history."
+        )
+        return
+
+    assert "git log -S sampling_note" in note, (
+        "no live report carries the annotation, so the note must name where "
+        "it went. It names neither the files nor git history."
+    )
+    found = subprocess.run(
+        ["git", "log", "-S", "sampling_note", "--oneline", "--", "corpus/runs/"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if found.returncode != 0:  # no git, e.g. an unpacked tarball
+        pytest.skip("not a git checkout")
+    assert found.stdout.strip(), (
+        "the note tells the reader to run `git log -S sampling_note -- "
+        "corpus/runs/` and that search finds nothing."
+    )
+
+
 def test_the_fetch_route_is_shown(runs):
     """
     Which of the two routes answered. They are tested to agree; showing it
