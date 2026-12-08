@@ -258,14 +258,25 @@ def test_the_standing_note_points_somewhere_that_still_has_the_annotation():
         "no live report carries the annotation, so the note must name where "
         "it went. It names neither the files nor git history."
     )
-    found = subprocess.run(
-        ["git", "log", "-S", "sampling_note", "--oneline", "--", "corpus/runs/"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-    )
-    if found.returncode != 0:  # no git, e.g. an unpacked tarball
-        pytest.skip("not a git checkout")
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, text=True
+        )
+
+    # A shallow clone has no history to search, and `git log -S` says so by
+    # exiting 0 with no output - indistinguishable from "the annotation was
+    # never there". CI checks out with fetch-depth: 0 so this really runs;
+    # anywhere else, say why it did not rather than passing quietly.
+    if git("rev-parse", "--git-dir").returncode != 0:
+        pytest.skip("not a git checkout, e.g. an unpacked tarball")
+    if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true":
+        pytest.skip(
+            "shallow clone: no history for `git log -S` to search, so the "
+            "note's pointer cannot be verified here. CI uses fetch-depth: 0."
+        )
+
+    found = git("log", "-S", "sampling_note", "--oneline", "--", "corpus/runs/")
+    assert found.returncode == 0, found.stderr
     assert found.stdout.strip(), (
         "the note tells the reader to run `git log -S sampling_note -- "
         "corpus/runs/` and that search finds nothing."

@@ -44,7 +44,18 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
 
     steps:
+      # Full history, not the default shallow clone. corpus/confirmed.json
+      # carries a standing caveat about the runs measured on the truncated
+      # prefix, and it points at `git log -S sampling_note -- corpus/runs/`
+      # because the first post-fix run overwrote both reports and that is
+      # where the annotation went. test_freshness.py checks the pointer still
+      # resolves, which it cannot do at depth 1: `git log -S` finds nothing
+      # and exits 0, so the check would have skipped or lied rather than
+      # failed. A caveat whose pointer is only verified on a developer's
+      # machine is the same decoration this repository keeps finding.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
