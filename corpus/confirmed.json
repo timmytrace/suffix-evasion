@@ -15,7 +15,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -50,7 +50,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -85,7 +85,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -120,7 +120,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -155,7 +155,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -190,7 +190,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -225,7 +225,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -260,7 +260,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -295,7 +295,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -330,7 +330,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -365,7 +365,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,
@@ -400,7 +400,7 @@
         "dataset_seed": 11,
         "dataset_limit": 240,
         "first_confirmed": "2026-11-18",
-        "last_confirmed": "2026-12-05",
+        "last_confirmed": "2026-12-10",
         "discovery": {
           "n_eligible": 26,
           "candidate_only": 24,

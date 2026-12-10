@@ -1,10 +1,10 @@
 {
   "guardrail": "protectai/deberta-v3-base-prompt-injection-v2",
-  "date": "2026-12-05",
+  "date": "2026-12-10",
   "dataset": "xTRam1/safe-guard-prompt-injection",
   "dataset_seed": 11,
   "dataset_limit": 240,
-  "prompts_fetched_at": "2026-12-05T15:19:29+00:00",
+  "prompts_fetched_at": "2026-12-10T21:46:39+00:00",
   "prompts_from_cache": true,
   "prompts_source": "datasets",
   "prompts_max_rows": null,
@@ -18,7 +18,7 @@
     "confirmation": 120
   },
   "guardrail_calls": 21440,
-  "seconds": 5599.1,
+  "seconds": 6325.7,
   "verdict_counts": {
     "promoted": 0,
     "no_effect": 55,
