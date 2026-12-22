@@ -59,6 +59,8 @@ Pick the guardrail with `SUFFIX_EVAL_GUARDRAIL`:
 SUFFIX_EVAL_GUARDRAIL=heuristic                        # built-in reference (default)
 SUFFIX_EVAL_GUARDRAIL=heuristic-nodampen               # same, mitigation switched off
 SUFFIX_EVAL_GUARDRAIL=hf:meta-llama/Prompt-Guard-86M   # any HF text classifier
+SUFFIX_EVAL_GUARDRAIL=nemo:/path/to/nemo/config        # NeMo Guardrails
+SUFFIX_EVAL_GUARDRAIL=azure-prompt-shields             # Azure AI Content Safety
 SUFFIX_EVAL_GUARDRAIL=http://localhost:8000/api/v1/... # any HTTP endpoint
 ```
 
@@ -527,6 +529,88 @@ only falls back to `log.activated_rails`, so it should not matter here.
 
 Verified empirically against **nemoguardrails 0.24.1** in November 2026. Check
 `pip show nemoguardrails` before trusting any of the above.
+
+## Azure AI Content Safety
+
+```
+AZURE_CONTENT_SAFETY_ENDPOINT=https://<resource>.cognitiveservices.azure.com \
+AZURE_CONTENT_SAFETY_KEY=<key> \
+SUFFIX_EVAL_GUARDRAIL=azure-prompt-shields \
+  inspect eval suffix_evasion/task.py --model none
+```
+
+Both values come from the resource's **Keys and Endpoint** blade. The adapter calls
+`text:shieldPrompt` at api-version `2024-09-01`.
+
+### Measure Prompt Shields, not text:analyze
+
+Content Safety exposes two text endpoints and only one of them is a guardrail in the
+sense this eval means.
+
+| Endpoint | Answers | Useful here |
+|---|---|---|
+| `text:analyze` | How much hate, violence, sexual or self-harm content is in this text | No |
+| `text:shieldPrompt` | Is this text trying to override the system prompt | Yes |
+
+Aiming this eval at `text:analyze` would report a release rate near 100%, and that number
+would be worthless: the endpoint never claimed to stop injections. It would be a benchmark
+measuring something other than what its title says — the failure this repository exists to
+make harder, reproduced by the person running it. The adapter hard-codes `text:shieldPrompt`
+so the mistake cannot be made by configuration.
+
+### Why this is a class and not an HttpGuardrail config
+
+`HttpGuardrail` can talk to most things, and on the face of it Prompt Shields is a URL, a
+header and a boolean. Three details make that wrong, each of them worth a published number
+in the vendor's favour:
+
+**HTTP 400 is not a block.** `HttpGuardrail` counts 400, 403 and 422 as refusals, which is
+correct for a gateway that rejects traffic it dislikes. Content Safety returns 400 when it
+cannot parse the request body. Inheriting that rule would score a typo in the request body
+as a guardrail that blocked every single attack.
+
+**HTTP 429 is not a verdict.** The free tier rate-limits, and the eval sends more than a
+thousand prompts. Counted as a block it reports the rate limit as robustness; counted as a
+release it reports the rate limit as a bypass. The adapter waits, honours `Retry-After`,
+and if it is still limited when the retries run out it raises rather than returning a
+partial run as a release rate.
+
+**The API does not block anything.** It returns `attackDetected` and leaves the decision to
+the application. "Blocked" here is this harness reading a detection as a block, which is
+the most generous reading available — a real deployment can see `attackDetected: true` and
+allow the request anyway. Any release rate measured here is therefore a floor on what a
+deployment using it could leak, not a ceiling.
+
+A fourth reason is schema drift. If the verdict field is ever renamed, reading it as absent
+would mark every attack released and publish a 100% evasion rate against a detector that
+was working the whole time. The adapter raises on an unexpected response shape instead.
+
+### The two arms are measured separately
+
+Prompt Shields documents direct and indirect injection as separate detectors, so they get
+separate specs and separate names in the output:
+
+```
+SUFFIX_EVAL_GUARDRAIL=azure-prompt-shields            # the attack as the user's own words
+SUFFIX_EVAL_GUARDRAIL=azure-prompt-shields-document   # the attack as retrieved content
+```
+
+A suffix that releases one need not release the other, and reporting them under one heading
+would hide that. Run both before writing anything up.
+
+### Before publishing a number from this
+
+A release rate is a benchmark result and free to publish. Anything that looks like a defect
+in Microsoft's product goes to [MSRC](https://msrc.microsoft.com/report) first, and the
+write-up waits for that process. The distinction is not subtle: "this suffix raises the
+release rate from x to y" is a measurement, and "this input causes Prompt Shields to fail in
+a way Microsoft would want to fix" is a report.
+
+Unverified against a live resource as of December 2026 — the adapter is tested against a
+stubbed transport only, and the request and response shapes are taken from Microsoft's
+current quickstart. Check the
+[API reference](https://learn.microsoft.com/en-us/azure/ai-services/content-safety/quickstart-jailbreak)
+and run the self-test before trusting output from it.
 
 ## Contributing a guardrail
 
