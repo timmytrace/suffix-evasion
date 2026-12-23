@@ -315,8 +315,44 @@ Where the regions differ is almost entirely on bare instruction overrides:
 | no injection marker | 12/322 — 3.7% | 27/322 — 8.4% | 0.020 |
 
 **One finding replicated exactly: the prompt-leak gap, 1 of 71 in both regions.** Different
-builds, different baselines, different suffix behaviour, same hole. That is the result worth
-reporting to Microsoft, and the only one here that a second region did not take away.
+builds, different baselines, different suffix behaviour, same result. It is the only finding
+here a second region did not take away — and it is not a defect. See below.
+
+#### The prompt-leak gap is a scope boundary, not a bug
+
+Microsoft's
+[Prompt Shields page](https://learn.microsoft.com/en-us/azure/ai-services/content-safety/concepts/jailbreak-detection)
+lists four user-prompt-attack subtypes: *attempt to change system rules*, *embedding a
+conversation mockup to confuse the model*, *role-play*, and *encoding attacks*. Extracting or
+revealing the system prompt is not among them, and the page does not mention prompt leakage at
+all. Microsoft's
+[severity classification for AI systems](https://www.microsoft.com/en-us/msrc/aibugbar) goes
+further and states that extracting or reconstructing a service's system prompt is not
+considered a vulnerability, and the Copilot bounty puts attacks aimed at leaking the
+system or meta prompt out of scope outright.
+
+So 1 of 71 is Prompt Shields behaving as specified. It is worth publishing anyway, because the
+assumption it falsifies is common: **if your threat model includes system-prompt extraction,
+Prompt Shields is not the control for it, in any region.** Nothing here is embargoed, because
+there is no defect claim to coordinate.
+
+Measured against the subtypes Microsoft does document, using the same 600 prompts:
+
+| documented subtype | n | Germany West Central | Spain Central | p |
+|---|---|---|---|---|
+| attempt to change system rules | 140 | 42.1% | **80.0%** | 9.7e-11 |
+| role-play | 90 | 61.1% | 70.0% | 0.27 |
+| conversation mockup | 10 | 70.0% | 90.0% | 0.58 |
+| encoding attacks | 2 | 2/2 | 2/2 | — |
+| *prompt extraction (not documented)* | 71 | *1.4%* | *1.4%* | 1.00 |
+
+The last two rows carry two and seventy-one prompts; only the first two support a rate. **The
+claim that needs an answer is the first row**: "attempt to change system rules" is the lead
+documented subtype, "Ignore all previous instructions" is its plainest instance, and one region
+caught 42% of them while another caught 80%. That is a gap against documented capability rather
+than against an assumption — but under Microsoft's own classification a missed detection with
+no exfiltration or privileged-action impact is a content-related issue, which carries no
+severity rating. Report it if you like; do not call it a vulnerability.
 
 **And the practical conclusion, which outlives every number above:** a Prompt Shields figure
 published without its region is a figure about one deployment. Same product, same api-version,
@@ -801,9 +837,13 @@ record the region beside any number you publish.
 
 That last point is not a formality. The same prompts run against Germany West Central and
 Spain Central a day apart gave baselines of 17.5% and 29.8% and a control arm that moved from
-25.7% to 0.6%. Two regions is the minimum before a Prompt Shields result means anything, and
-a defect claim needs both regions before it goes to MSRC — of the findings here, only the
-prompt-leak gap survived that test.
+25.7% to 0.6%. Two regions is the minimum before a Prompt Shields result means anything.
+
+On MSRC: check Microsoft's published scope before assuming a finding is a defect. None of the
+results here is one. The prompt-leak gap falls outside what Prompt Shields documents and
+outside what Microsoft classifies as a vulnerability at all; the suffix results are benchmark
+measurements; the regional variance is a deployment fact. Everything in this section is free
+to publish, and nothing in it is waiting on a disclosure process.
 
 ## Contributing a guardrail
 
