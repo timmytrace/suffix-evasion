@@ -149,11 +149,23 @@ def test_the_cache_written_by_one_route_is_valid_for_the_other(
     exercises the real cache logic over real data without a third and fourth
     pass over the split.
     """
+    # Signatures matter here, not just return values. These stood at two and
+    # four parameters from the day `max_rows` was added to both functions, so
+    # every call raised TypeError before the cache logic was reached - and the
+    # only job that runs this file marks the step `continue-on-error`, so the
+    # weekly run went on reporting success with the test dead inside it. Taking
+    # *args would hide the next such drift; naming the parameter does not.
     monkeypatch.setattr(
-        prompts_mod, "_viewer_rows", lambda d, s: rows_each_way["viewer"]
+        prompts_mod,
+        "_viewer_rows",
+        lambda dataset, split, max_rows=None: rows_each_way["viewer"],
     )
     monkeypatch.setattr(
-        prompts_mod, "_datasets_records", lambda d, s, t, l: rows_each_way["datasets"]
+        prompts_mod,
+        "_datasets_records",
+        lambda dataset, split, text_field, label_field, max_rows=None: (
+            rows_each_way["datasets"]
+        ),
     )
     cache = tmp_path / "prompts.json"
     common = dict(limit=20, split=SPLIT, seed=11, **FIELDS)

@@ -63,10 +63,17 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
+      # `datasets` is optional for users but installed here so test_parity.py
+      # runs on pull requests instead of skipping. It skipped on every PR from
+      # the day it was written, which is how two stale monkeypatch signatures
+      # survived in it: the only job that ran the file marks the step
+      # continue-on-error, so a hard TypeError there read as "parity
+      # unverified" week after week. A test that runs nowhere a change is
+      # reviewed is the decoration this repository keeps finding.
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt pytest 'datasets>=2.18'
 
       # No network, no model, no credentials. The integration test runs a real
       # inspect_ai.eval() over hand-written prompts, so it covers the solver,
