@@ -21,3 +21,7 @@ logs/
 # Never committed - the commit step is scoped to corpus/ - but ignored so it
 # cannot show up as a stray untracked file either.
 .attack-prompts.json
+
+# Local measurement runs against live paid endpoints. The logs hold the full
+# prompt set and per-request verdicts; the numbers that matter are in README.md.
+.azure-run/
